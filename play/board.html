@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>QChess — play</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --light:#eeeed2; --dark:#769656; --sel:#f6f669; --last:#cdd26a88; --bg:#1e1f22; --fg:#e8e8e8; --panel:#2b2d31; --muted:#9aa0a6; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--fg); }
+  main { display:flex; gap:24px; padding:24px; flex-wrap:wrap; justify-content:center; }
+  #board { display:grid; grid-template-columns:repeat(8, min(9vw, 64px)); grid-template-rows:repeat(8, min(9vw, 64px));
+           border:3px solid #444; user-select:none; }
+  .sq { position:relative; display:flex; align-items:center; justify-content:center; font-size:min(7vw, 48px); cursor:pointer; line-height:1; }
+  .sq.l { background:var(--light); } .sq.d { background:var(--dark); }
+  .sq.last { box-shadow: inset 0 0 0 999px var(--last); }
+  .sq.sel { box-shadow: inset 0 0 0 999px var(--sel); }
+  .sq.check { background: radial-gradient(circle, #ff3b3b 20%, transparent 75%), var(--light); }
+  .sq.target::after { content:""; position:absolute; width:28%; height:28%; border-radius:50%; background:#0005; }
+  .sq.target.cap::after { width:86%; height:86%; background:none; border:5px solid #0005; }
+  .pw { color:#fff; text-shadow: 0 0 2px #000, 0 0 2px #000, 0 0 1px #000; }
+  .pb { color:#111; }
+  .coord { position:absolute; font-size:11px; color:#0008; }
+  .coord.f { right:3px; bottom:1px; } .coord.r { left:3px; top:1px; }
+  aside { width:340px; max-width:100%; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--panel); border-radius:8px; padding:12px 14px; }
+  h1 { font-size:18px; margin:0 0 4px; } h2 { font-size:13px; margin:0 0 6px; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  button, select, input { background:#3a3d44; color:var(--fg); border:1px solid #555; border-radius:6px; padding:6px 10px; font-size:14px; }
+  button:hover { background:#4a4e57; cursor:pointer; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  #status { font-weight:600; }
+  #history { font-family: ui-monospace, Menlo, monospace; font-size:13px; max-height:180px; overflow:auto; line-height:1.6; }
+  .src { display:inline-block; padding:1px 7px; border-radius:10px; font-size:12px; font-weight:600; }
+  .src.tablebase { background:#2e7d32; } .src.proof { background:#1565c0; } .src.search { background:#6d4c41; }
+  #msg { font-size:13px; color:#ffd54f; white-space:pre-wrap; }
+  small, .muted { color:var(--muted); font-size:12px; }
+  #promo { display:none; gap:6px; } #promo button { font-size:28px; padding:2px 10px; }
+  #analysis { max-width:1100px; margin:0 auto 40px; padding:0 24px; }
+  #analysis .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap:8px; margin-top:10px; }
+  .metric { background:#1b1c1f; border-radius:6px; padding:8px 10px; }
+  .metric b { display:block; font-size:16px; margin-top:2px; word-break:break-word; }
+  .metric span { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.04em; }
+  .badge { display:inline-block; padding:2px 9px; border-radius:10px; font-weight:700; font-size:13px; }
+  .badge.ok { background:#2e7d32; } .badge.no { background:#b71c1c; } .badge.heur { background:#6d4c41; }
+  #tree { font-size:13px; margin-top:12px; }
+  #tree details { margin-left:18px; border-left:1px dashed #555; padding-left:8px; }
+  #tree summary { cursor:pointer; padding:2px 0; }
+  #tree .nodehead { color:var(--muted); margin:4px 0 2px 18px; }
+  #tree .edge { margin-left:18px; padding:1px 0; }
+  #tree .term { color:#81c784; }
+  #tree button.show { font-size:11px; padding:1px 6px; margin-left:6px; }
+  #preview { display:none; background:#5d4037; padding:6px 10px; border-radius:6px; margin-top:8px; font-size:13px; }
+  textarea { width:100%; height:70px; background:#1b1c1f; color:var(--fg); border:1px solid #444; border-radius:6px; font-size:12px; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <div id="board"></div>
+    <div id="promo" class="row" style="margin-top:8px"></div>
+    <div id="preview"><span id="previewText"></span> <button id="back">Back to game</button></div>
+  </div>
+  <aside>
+    <div class="card">
+      <h1>QChess</h1>
+      <div id="status">Loading…</div>
+    </div>
+    <div class="card">
+      <h2>Engine's last move</h2>
+      <div id="info" class="muted">—</div>
+      <p class="muted" style="margin:8px 0 0">
+        <span class="src tablebase">tablebase</span> exact, perfect play ·
+        <span class="src proof">proof</span> forced mate, proved ·
+        <span class="src search">search</span> heuristic guess
+      </p>
+    </div>
+    <div class="card">
+      <h2>Game</h2>
+      <div class="row">
+        <select id="color"><option value="white">Play White</option><option value="black">Play Black</option></select>
+        <label class="muted">think <input id="think" type="number" min="0.2" max="60" step="0.5" value="3" style="width:64px">s</label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="new">New game</button>
+        <button id="undo">Undo</button>
+        <button id="hint">Hint</button>
+        <button id="flip">Flip</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="prove">Prove mate in</button>
+        <input id="proveN" type="number" min="1" max="6" value="3" style="width:56px">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <input id="fen" placeholder="start from FEN (optional)" style="flex:1">
+      </div>
+      <div id="msg" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
+      <h2>Moves</h2>
+      <div id="history"></div>
+    </div>
+    <div class="card">
+      <h2>PGN</h2>
+      <textarea id="pgn" readonly></textarea>
+    </div>
+  </aside>
+</main>
+<section id="analysis" class="card">
+  <h2>Proof analysis (research dashboard)</h2>
+  <div class="row">
+    <button id="analyze">Analyze this position</button>
+    <select id="budget"><option value="quick">quick (~1 s)</option><option value="normal" selected>normal (~5-30 s)</option><option value="deep">deep (minutes)</option></select>
+    <span class="muted">Finds a proof of WIN / LOSS / DRAW for the side to move, builds a certificate, and checks it with an independent verifier (python-chess only).</span>
+  </div>
+  <div id="aStatus" class="muted" style="margin-top:8px"></div>
+  <div id="aGrid" class="grid"></div>
+  <div id="aClaim" style="margin-top:10px"></div>
+  <div id="tree"></div>
+</section>
+<script>
+const GLYPH = {K:"♚",Q:"♛",R:"♜",B:"♝",N:"♞",P:"♟",k:"♚",q:"♛",r:"♜",b:"♝",n:"♞",p:"♟"};
+let S = null, sel = null, flipped = false, busy = false, pendingPromo = null;
+const $ = id => document.getElementById(id);
+
+function parseFen(fen) {
+  const rows = fen.split(" ")[0].split("/"), out = {};
+  rows.forEach((row, i) => { let f = 0;
+    for (const c of row) { if (/\d/.test(c)) f += +c; else { out["abcdefgh"[f] + (8 - i)] = c; f++; } } });
+  return out;
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+let preview = null;  // {fen, last}
+function render() {
+  const fen = preview ? preview.fen : S.fen, lastMv = preview ? preview.last : S.last;
+  const pos = parseFen(fen), b = $("board"); b.innerHTML = "";
+  $("preview").style.display = preview ? "block" : "none";
+  if (preview) $("previewText").textContent = "Viewing a proof position: " + preview.label;
+  const targets = preview ? [] : sel ? S.legal.filter(m => m.startsWith(sel)).map(m => m.slice(2, 4)) : [];
+  let kingSq = null;
+  const turnNow = fen.split(" ")[1];
+  if (!preview && S.in_check) for (const [sq, p] of Object.entries(pos)) if (p === (S.turn === "w" ? "K" : "k")) kingSq = sq;
+  for (let ri = 0; ri < 8; ri++) for (let fi = 0; fi < 8; fi++) {
+    const r = flipped ? ri + 1 : 8 - ri, f = flipped ? 7 - fi : fi, sq = "abcdefgh"[f] + r;
+    const d = document.createElement("div");
+    d.className = "sq " + ((f + r) % 2 ? "d" : "l");
+    if (lastMv && (lastMv.slice(0,2) === sq || lastMv.slice(2,4) === sq)) d.classList.add("last");
+    if (sel === sq) d.classList.add("sel");
+    if (sq === kingSq) d.classList.add("check");
+    if (targets.includes(sq)) { d.classList.add("target"); if (pos[sq]) d.classList.add("cap"); }
+    const p = pos[sq];
+    if (p) { const s = document.createElement("span"); s.textContent = GLYPH[p]; s.className = p === p.toUpperCase() ? "pw" : "pb"; d.appendChild(s); }
+    if (ri === 7) { const c = document.createElement("span"); c.className = "coord f"; c.textContent = "abcdefgh"[f]; d.appendChild(c); }
+    if (fi === 0) { const c = document.createElement("span"); c.className = "coord r"; c.textContent = r; d.appendChild(c); }
+    d.onclick = () => click(sq, pos);
+    b.appendChild(d);
+  }
+  let st;
+  if (S.status) st = "Game over: " + S.status;
+  else if (busy) st = "QChess is thinking…";
+  else st = (S.turn === S.human ? "Your move" : "QChess to move") + (S.in_check ? " — check!" : "") + ` (${S.turn === "w" ? "White" : "Black"})`;
+  $("status").textContent = st;
+  if (S.info) $("info").innerHTML = `<b>${S.info.san}</b> <span class="src ${S.info.source}">${S.info.source}</span> <small>${S.info.seconds}s</small><br><span class="muted">${S.info.detail}</span>` +
+       (S.info.pv && S.info.pv.length ? `<br><span class="muted">expected: ${S.info.pv.join(" ")}</span>` : "");
+  else $("info").textContent = "—";
+  let h = "";
+  S.history.forEach((m, i) => { if (i % 2 === 0) h += `${i/2 + 1}. `; h += m + " "; if (i % 2 === 1) h += "<br>"; });
+  $("history").innerHTML = h || '<span class="muted">no moves yet</span>';
+  $("history").scrollTop = 1e6;
+  $("pgn").value = S.pgn;
+  if (S.message) $("msg").textContent = S.message;
+}
+function click(sq, pos) {
+  if (preview) return;
+  if (busy || S.status || S.turn !== S.human) return;
+  const mine = p => p && ((S.human === "w") === (p === p.toUpperCase()));
+  if (sel) {
+    const cands = S.legal.filter(m => m.startsWith(sel + sq));
+    if (cands.length === 1) return play(cands[0]);
+    if (cands.length > 1) return askPromo(cands);
+  }
+  sel = mine(pos[sq]) && S.legal.some(m => m.startsWith(sq)) ? sq : null;
+  render();
+}
+function askPromo(cands) {
+  const box = $("promo"); box.innerHTML = '<span class="muted">promote to:</span>'; box.style.display = "flex";
+  for (const c of ["q","r","b","n"]) {
+    const btn = document.createElement("button");
+    btn.textContent = GLYPH[S.human === "w" ? c.toUpperCase() : c];
+    btn.onclick = () => { box.style.display = "none"; play(cands.find(m => m.endsWith(c))); };
+    box.appendChild(btn);
+  }
+}
+async function play(uci) {
+  sel = null; $("msg").textContent = "";
+  try { S = await api("/api/move", {uci}); } catch (e) { $("msg").textContent = e.message; }
+  render(); engine();
+}
+async function engine() {
+  if (S.status || S.turn === S.human) return;
+  busy = true; render();
+  try { S = await api("/api/engine", {}); } catch (e) { $("msg").textContent = e.message; }
+  busy = false; render();
+}
+async function act(path, body) {
+  if (busy) return;
+  busy = true; $("msg").textContent = path === "/api/prove" ? "Proving…" : path === "/api/hint" ? "Thinking…" : ""; render();
+  try { S = await api(path, body || {}); } catch (e) { $("msg").textContent = e.message; }
+  busy = false; sel = null; render();
+}
+$("new").onclick = async () => {
+  flipped = $("color").value === "black";
+  await act("/api/new", {color:$("color").value, fen:$("fen").value.trim(), think:+$("think").value});
+  engine();
+};
+$("undo").onclick = () => act("/api/undo");
+$("hint").onclick = () => act("/api/hint");
+$("flip").onclick = () => { flipped = !flipped; render(); };
+$("prove").onclick = () => act("/api/prove", {n:+$("proveN").value});
+$("think").onchange = () => api("/api/think", {think:+$("think").value});
+// ---------------------------------------------------------------- analysis
+$("back").onclick = () => { preview = null; render(); };
+const fmt = n => n === null || n === undefined ? "—" : (typeof n === "number" ? n.toLocaleString() : n);
+function metric(label, value) { return `<div class="metric"><span>${label}</span><b>${value}</b></div>`; }
+const sideName = c => c === "w" ? "White" : "Black";
+$("analyze").onclick = async () => {
+  if (busy) return;
+  busy = true; preview = null; render();
+  $("aStatus").textContent = "Searching for a proof…"; $("aGrid").innerHTML = ""; $("aClaim").innerHTML = ""; $("tree").innerHTML = "";
+  let A;
+  try { A = await api("/api/analyze", {budget: $("budget").value}); }
+  catch (e) { $("aStatus").textContent = "Error: " + e.message; busy = false; render(); return; }
+  busy = false; render();
+  $("aStatus").textContent = "";
+  const status = A.proven ? '<span class="badge ok">PROVEN &amp; VERIFIED</span>'
+               : A.verified === false ? '<span class="badge no">CERTIFICATE REJECTED</span>'
+               : A.method.startsWith("retrograde tablebase") ? '<span class="badge heur">EXACT (TABLEBASE) — NOT CERTIFIED</span>'
+               : '<span class="badge heur">HEURISTIC — NOT PROVEN</span>';
+  const s = A.sizes || {};
+  $("aGrid").innerHTML = [
+    metric("Outcome (side to move)", A.result), metric("Proof status", status),
+    metric("Best move", A.best_san || "—"), metric("Method", A.method),
+    metric("Search depth (plies)", fmt(A.plies_to_mate ?? A.search_depth)),
+    metric("Positions examined", fmt(A.move_generations)), metric("Branches explored", fmt(A.positions_examined)),
+    metric("Search time", A.search_seconds + " s"), metric("Certificate build time", A.build_seconds + " s"),
+    metric("Verification time", A.verify_seconds === null ? "—" : A.verify_seconds + " s"),
+    metric("Proof DAG nodes / moves", s.dag_nodes ? fmt(s.dag_nodes) + " / " + fmt(s.dag_edges) : "—"),
+    metric("Same proof as a tree", s.dag_nodes ? (s.unfolded_tree_nodes ? fmt(s.unfolded_tree_nodes) + " nodes" : "infinite (has cycles)") : "—"),
+    metric("Certificate size", s.certificate_bytes ? fmt(s.certificate_bytes) + " bytes" : "—"),
+    metric("50-move rule safe", A.fifty_move_safe === null ? "—" : A.fifty_move_safe ? "yes" : "no"),
+  ].join("");
+  let claim = "";
+  if (A.verified) claim = `<b>Verifier:</b> ${A.verifier_claim}. <a href="/api/proof/download" style="color:#90caf9">download certificate (.qpc)</a><br><small>sha256 ${A.sha256}</small>`;
+  else if (A.verify_errors && A.verify_errors.length) claim = "<b>Verifier errors:</b> " + A.verify_errors.join("; ");
+  if (A.note) claim += `<br><span class="muted">${A.note}</span>`;
+  $("aClaim").innerHTML = claim;
+  A.sections.forEach((sec, i) => {
+    const title = sec.kind === "win" ? `Proof that ${sideName(sec.player)} forces mate (${fmt(sec.nodes)} positions; longest line ${sec.root_height} plies)`
+                                     : `Proof that ${sideName(sec.player)} cannot lose (${fmt(sec.nodes)} positions, cycles allowed)`;
+    const d = document.createElement("details"); d.open = true; d.style.marginLeft = "0"; d.style.borderLeft = "none";
+    d.innerHTML = `<summary><b>${title}</b></summary>`;
+    $("tree").appendChild(d);
+    loadNode(i, 0, d, null);
+  });
+};
+async function loadNode(sec, id, container, via) {
+  const N = await api(`/api/proof/node?s=${sec}&id=${id}`);
+  const mover = N.fen.split(" ")[1] === "w" ? "White" : "Black";
+  const head = document.createElement("div"); head.className = "nodehead";
+  head.innerHTML = N.player_to_move
+      ? `${mover} to move (prover) — strategy plays <b>${N.edges[0].san}</b> <button class="show">show</button>`
+      : `${mover} to move (defender) — <b>${N.covered}/${N.n_legal}</b> legal replies covered ${N.covered === N.n_legal ? "✓" : "✗"} <button class="show">show</button>`;
+  head.querySelector("button").onclick = () => { preview = {fen: N.fen, last: via, label: `node #${id}, ${mover} to move`}; render(); };
+  container.appendChild(head);
+  for (const e of N.edges) {
+    if (e.terminal) {
+      const div = document.createElement("div"); div.className = "edge";
+      div.innerHTML = `${e.san} → <span class="term">${e.terminal}${e.terminal === "checkmate" ? " ✓" : ""}</span>`;
+      container.appendChild(div); continue;
+    }
+    const d = document.createElement("details");
+    const bound = N.kind === "win" ? `mate in ≤ ${e.height} plies` : "inside the invariant";
+    d.innerHTML = `<summary>${e.san} → node #${e.target}${e.mirror ? " (mirror image)" : ""} <span class="muted">(${bound})</span></summary>`;
+    let loaded = false;
+    d.addEventListener("toggle", () => { if (d.open && !loaded) { loaded = true; loadNode(sec, e.target, d, e.mirror ? null : e.uci); } });
+    container.appendChild(d);
+  }
+}
+(async () => {
+  S = await api("/api/state");
+  flipped = S.human === "b"; $("color").value = S.human === "b" ? "black" : "white"; $("think").value = S.think;
+  render(); engine();
+})();
+</script>
+</body>
+</html>
